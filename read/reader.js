@@ -31,10 +31,10 @@ function show(){
  const item=current()
  $('alt').hidden=!item?.alt
  const alternate=item?.alt&&audio.src===item.alt
- $('alt').textContent=item?.groupTitle?(alternate?'听首列':'听整组'):alternate?'听降 E':'听还原 E'
+ $('alt').textContent=item?.optional?(alternate?'听正体':'听括号音'):item?.groupTitle?(alternate?'听首列':'听整组'):alternate?'听降 E':'听还原 E'
  $('toggle').textContent=playing()?'Ⅱ 暂停':'▶ 播放'
  $('toggle').disabled=!item
- $('label').textContent=item?(item.draft?'机器未校 · ':'')+'例 '+item.id.replace(/-exp$/,'')+'　'+(alternate?(item.groupTitle||'C 大调 · 还原 E'):item.title):'本页暂未配音 · 可从目录选择有声页'
+ $('label').textContent=item?(item.draft?'机器未校 · ':'')+'例 '+item.id.replace(/-exp$/,'')+'　'+(alternate?(item.groupTitle||(item.optional?'括号音读法':'C 大调 · 还原 E')):item.title):'本页暂未配音 · 可从目录选择有声页'
  document.querySelectorAll('.zone').forEach(z=>z.classList.toggle('live',Number(z.dataset.i)===ix&&playing()))
 }
 function stop(){audio.pause();audio.currentTime=0;show()}
