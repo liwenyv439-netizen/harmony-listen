@@ -1,4 +1,4 @@
-const name='harmony-book-56dc63671d81115f'
+const name='harmony-book-e0175ff015ed5c38'
 const files=['./','./reader.js','./pdf.min.mjs','./pdf.worker.min.mjs','./book.bin','./drafts.bin','./library.bin','./app.webmanifest','./icon.png']
 self.oninstall=e=>e.waitUntil((async()=>{
  const dst=await caches.open(name)
