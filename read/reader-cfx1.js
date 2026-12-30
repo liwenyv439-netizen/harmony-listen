@@ -2,30 +2,15 @@ import * as pdfjs from './pdf.min.mjs'
 pdfjs.GlobalWorkerOptions.workerSrc='./pdf.worker.min.mjs'
 const $=id=>document.getElementById(id),main=document.querySelector('main'),audio=$('audio'),panel=$('panel')
 const colors=['#577590','#427368','#717e55','#956b34','#a35d3b','#954e60','#786997','#495b85','#326b70']
-const token=location.hash.slice(1)
-if(token)history.replaceState(null,'',location.pathname+location.search)
-const from64=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0))
-const openDB=()=>new Promise((ok,no)=>{
- const req=indexedDB.open('harmony-local-v1',1)
- req.onupgradeneeded=()=>req.result.createObjectStore('books')
- req.onsuccess=()=>ok(req.result);req.onerror=()=>no(req.error)
-})
-async function localKey(value){
- const db=await openDB()
- return new Promise((ok,no)=>{const tx=db.transaction('books',value?'readwrite':'readonly'),store=tx.objectStore('books')
- const req=value?store.put(value,'read'):store.get('read')
- tx.oncomplete=()=>{ok(req.result);db.close()};tx.onabort=()=>no(tx.error)})
-}
-const address=(name,rev)=>name+'.bin'+(rev?'?v='+rev:'')
-async function load(name,key,rev){
- const res=await fetch(address(name,rev))
+if(location.hash)history.replaceState(null,'',location.pathname+location.search)
+async function load(file){
+ const res=await fetch(file)
  if(!res.ok)throw Error('download')
- const b=new Uint8Array(await res.arrayBuffer())
- return crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12),additionalData:new TextEncoder().encode(name)},key,b.subarray(12))
+ return res.arrayBuffer()
 }
-let book,library,list,tracks,chapters,page=0,ix=-1,mode=0,rev=0,tab=0,stored=false
+let book,library,list,tracks,chapters,page=0,ix=-1,mode=0,rev=0,tab=0
 const time=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0')
-const release='R3'
+const release='R4'
 document.documentElement.dataset.reader=release
 function onPage(t,n){return t.boxes.some(b=>b[0]===n)}
 const fmt=p=>p>8?'第 '+(p-8)+' 页':'前页 '+p
@@ -272,11 +257,8 @@ $('query').oninput=populate;$('close').onclick=()=>panel.close();$('toc').onclic
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>menu(Number(b.dataset.tab)))
 
 async function boot(){
- const key=token?await crypto.subtle.importKey('raw',from64(token),'AES-GCM',false,['decrypt']):await localKey().catch(()=>null)
- if(!key){$('status').textContent='首次使用请从原有私人入口打开。';return}
  $('status').textContent='正在载入原书和钢琴录音，首次请保持联网。'
- const [bytes,cat]=await Promise.all([load('book',key),load('catalog-cfx1',key)])
- if(token)await localKey(key).then(()=>stored=true).catch(()=>{});else stored=true
+ const [bytes,cat]=await Promise.all([load('pages-r4.bin'),load('index-r4.json')])
  library=JSON.parse(new TextDecoder().decode(cat))
  allTracks=library.tracks
  // The end of one line and start of the next belong to a single exercise.
@@ -316,7 +298,7 @@ async function boot(){
    if(set.every(t=>urls.has(pathFor(t)))){b.textContent=label+'已缓存';b.disabled=true}
   }).catch(()=>{})
  }
- if(stored&&'serviceWorker'in navigator){
+ if('serviceWorker'in navigator){
   navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'}).then(async reg=>{
    await navigator.serviceWorker.ready
    enable(manual,badge,'人工版');enable(extra,btn,'识谱稿')
@@ -339,6 +321,5 @@ async function boot(){
  let n=69;try{n=Number(localStorage.getItem('harmony-folio'))||69}catch{}
  if(!Number.isInteger(n)||n<1||n>book.numPages)n=69
  await goto(n,n===69?tracks.findIndex(t=>t.id==='11-147'):null)
- if(!stored)$('cached').textContent='下次请用私人入口'
 }
-boot().catch(e=>{$('state').hidden=false;$('status').textContent=e.name==='OperationError'?'无法解密，请从私人入口 PDF 重新打开。':'未能打开原书，请联网后用私人入口重试。'})
+boot().catch(()=>{$('state').hidden=false;$('status').textContent='未能打开原书，请联网后刷新重试。'})
