@@ -1,18 +1,28 @@
-const name='harmony-book-f24f8109c36ceb5e'
-const files=['./','./reader-cfx1.js','./pdf.min.mjs','./pdf.worker.min.mjs','./book.bin','./catalog-cfx1.bin','./app.webmanifest','./icon.png']
+const name='harmony-book-ac23dd12465ba06a'
+const files=['./','./reader-cfx1.js?v=r3','./pdf.min.mjs','./pdf.worker.min.mjs','./book.bin','./catalog-cfx1.bin','./app.webmanifest','./icon.png']
 self.oninstall=e=>e.waitUntil((async()=>{
  const dst=await caches.open(name)
  for(const file of files){
   let res=file==='./book.bin'?await caches.match(new URL(file,self.registration.scope)):null
-  if(!res)res=await fetch(file,{cache:'reload'})
+  if(!res)res=await fetch(file,{cache:'no-store'})
   if(!res.ok)throw Error(file)
+  if(file==='./'&&!(await res.clone().text()).includes('reader-cfx1.js?v=r3'))throw Error('Incomplete release')
+  if(file.includes('.js?')&&!(await res.clone().text()).includes("const release='R3'"))throw Error('Incomplete script')
   await dst.put(file,res)
  }
  await self.skipWaiting()
 })())
 self.onactivate=e=>e.waitUntil((async()=>{
- for(const k of await caches.keys())if(k.startsWith('harmony-book-')&&k!==name)await caches.delete(k)
+ const outdated=(await caches.keys()).some(k=>k.startsWith('harmony-book-')&&k!==name)
+ const open=outdated?await self.clients.matchAll({type:'window'}):[]
  await self.clients.claim()
+ // Only upgrade already controlled reader tabs. Never pass fragments, private keys or parameters to the network.
+ for(const win of open){
+  const u=new URL(win.url)
+  if(u.origin+u.pathname!==self.registration.scope||u.search||u.hash)continue
+  win.navigate(self.registration.scope).catch(()=>{})
+ }
+ for(const k of await caches.keys())if(k.startsWith('harmony-book-')&&k!==name)await caches.delete(k)
 })())
 self.onfetch=e=>{
  const u=new URL(e.request.url)

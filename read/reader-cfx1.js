@@ -25,21 +25,24 @@ async function load(name,key,rev){
 }
 let book,library,list,tracks,chapters,page=0,ix=-1,mode=0,rev=0,tab=0,stored=false
 const time=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0')
+const release='R3'
+document.documentElement.dataset.reader=release
+function onPage(t,n){return t.boxes.some(b=>b[0]===n)}
 const fmt=p=>p>8?'第 '+(p-8)+' 页':'前页 '+p
 const current=()=>tracks[ix]
 const playing=()=>!audio.paused&&!audio.ended
 const pathFor=t=>'https://raw.githubusercontent.com/liwenyv439-netizen/harmony-listen/dry-audio/'+encodeURIComponent(t.code)+'.m4a'
 const cacheName='harmony-dry-cfx1', requests=new Map(),recent=new Set()
-let allTracks,spots=[],serial=0,pending=-1
+let emptyLabel="",pageRows=[],allTracks,spots=[],serial=0,pending=-1
 const statusOf=t=>t?.draft?(t.level==='复读一致'?'复读一致':'待核'):''
-const audioCache=()=>window.caches?caches.open(cacheName).catch(()=>null):Promise.resolve(null)
+async function audioCache(){try{return await caches.open(cacheName)}catch{return null}}
 async function verified(t){
  const url=pathFor(t),cache=await audioCache()
  let res=await cache?.match(url).catch(()=>null)
  for(let attempt=0;attempt<3;attempt++){
   try{
    const cached=!!res
-   if(!res)res=await fetch(url,{referrerPolicy:'no-referrer',credentials:'omit',cache:attempt?'reload':'default',signal:AbortSignal.timeout(28000)})
+   if(!res)res=await fetch(url,{referrerPolicy:'no-referrer',credentials:'omit',cache:attempt?'reload':'default',signal:AbortSignal.timeout?.(28000)})
    if(!res.ok)throw Error('download')
    const bytes=await res.arrayBuffer()
    if(bytes.byteLength!==t.size||Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('')!==t.sha)throw Error('wrong file')
@@ -81,7 +84,7 @@ function show(){
  if(t)sel.value=t.code
  $('toggle').textContent=pending>=0?'■ 停止':playing()?'Ⅱ 暂停':'▶ 播放'
  $('toggle').disabled=!t
- $('label').textContent=t?(pending>=0?'读取中 · ':t.draft?statusOf(t)+' · ':'')+'例 '+t.id.replace(/-(exp|rev)$/,'')+'　'+t.title:'本页暂无谱例 · 可从目录选择有声页'
+ $('label').textContent=t?(pending>=0?'读取中 · ':t.draft?statusOf(t)+' · ':'')+'例 '+t.id.replace(/-(exp|rev)$/,'')+'　'+t.title:emptyLabel
  for(const z of $('zones').children)z.classList.toggle('live',z.dataset.ids.split(',').includes(String(ix))&&playing())
 }
 function stop(){++serial;pending=-1;audio.pause();audio.currentTime=0;show()}
@@ -179,13 +182,13 @@ function positionIcons(canvas,ids){
 
 async function goto(n,i=null,start=false,focus=null){
  if(!book||n<1||n>book.numPages)return
- const stamp=++rev;stop();page=n
+ const stamp=++rev;stop();page=n;ix=-1;document.body.dataset.loading=String(n)
  try{localStorage.setItem('harmony-folio',n)}catch{}
  $('folio').value=n;$('back').disabled=n===1;$('forward').disabled=n===book.numPages
  const c=chapters.filter(a=>a[0]<=n).at(-1)||chapters[0]
  $('chapter').textContent=c[1]+' ﹀'
  document.body.style.setProperty('--ink',colors[(Math.max(0,chapters.indexOf(c)-6))%colors.length])
- $('location').textContent='PDF '+n+' / '+book.numPages
+ $('location').textContent='PDF '+n+' / '+book.numPages+' · '+release
  const groups=new Map()
  tracks.forEach((t,j)=>t.boxes.forEach(([p,...rect])=>{
   if(p!==n)return
@@ -195,9 +198,17 @@ async function goto(n,i=null,start=false,focus=null){
  }))
  spots=[...groups.values()]
  const ids=spots.map((s,k)=>k)
- $('hint').hidden=$('preview').checked||!allTracks.some(t=>t.boxes.some(b=>b[0]===n)&&t.draft)
+ pageRows=tracks.filter(t=>onPage(t,n))
+ const within=tracks.findIndex(t=>t.page>n&&chapters.filter(a=>a[0]<=t.page).at(-1)===c)
+ const hint=$('hint')
+ emptyLabel=n<=8?'前置页 · 可从章节目录进入正文':n===426?'本页为调性布局图示':n>=424&&n<=426?'本章为文字与调性布局图':n===24||n===158||n===191?'本页为文字习题与说明':'本页为文字说明'
+ hint.hidden=false
+ hint.textContent=pageRows.length?'本页选听 · '+pageRows.length+' 段':within>=0?'本章下一处谱例 · '+fmt(tracks[within].page):'打开章节目录'
+ hint.onclick=()=>pageRows.length?menu(4):within>=0?goto(tracks[within].page):menu(0)
  $('zones').replaceChildren()
- pick(i??spots[0]?.indices[0]??-1,start)
+ const valid=Number.isInteger(i)&&i>=0&&tracks[i]&&onPage(tracks[i],n)
+ const first=spots.slice().sort((a,b)=>a.rect[1]-b.rect[1]||a.rect[0]-b.rect[0])[0]?.indices[0]??-1
+ pick(valid?i:first,!!(valid&&start))
  const pre=spots.map(z=>z.indices[0])
  async function warm(){while(pre.length&&stamp===rev){await prepare(tracks[pre.shift()]).catch(()=>{})}}
  warm();warm()
@@ -227,6 +238,7 @@ async function goto(n,i=null,start=false,focus=null){
   place(b,k);$('zones').appendChild(b)
  }
  show()
+ document.body.dataset.rendered=String(n);delete document.body.dataset.loading
  const top=focus??(current()?current().boxes.find(b=>b[0]===n)?.[2]||0:0)
  const target=main.offsetTop-document.querySelector('header').offsetHeight+bitmap.offsetHeight*top/100-(window.innerHeight-150)*.32
  window.scrollTo(0,top?Math.max(0,target):0)
@@ -236,25 +248,29 @@ async function goto(n,i=null,start=false,focus=null){
 function populate(){
  const query=$('query').value.trim().toLowerCase(),box=$('items')
  box.replaceChildren();document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',Number(b.dataset.tab)===tab))
- let arr=tab===0?chapters.map(([page,title])=>({page,title})):tab===2?tracks:list.filter(x=>tab===3||x.work)
- if(query)arr=arr.filter(o=>[o.id,o.base,o.code,o.title,o.work,o.page-8].join(' ').toLowerCase().includes(query))
+ $('draftNote').hidden=tab!==2
+ let arr=tab===4?pageRows.map(t=>({...t,page})):tab===0?chapters.map(([page,title])=>({page,title})):tab===2?($('preview').checked?tracks:library.tracks):list.filter(x=>tab===3||x.work)
+ if(query){
+  const pdf=query.match(/^pdf\s*(\d+)$/),print=query.match(/^(?:第|印刷)\s*(\d+)\s*页?$/)
+  arr=arr.filter(o=>pdf?o.page===+pdf[1]:print?o.page===+print[1]+8:[o.id,o.base,o.code,o.title,o.work,o.page-8].join(' ').toLowerCase().includes(query.replace(/^例\s*/,'')))
+ }
  const p=document.createElement('p')
- p.textContent=arr.length+' 项　'+['选择章节跳到原页','点击作品查看原页，题名待核','点选即可在原页播放','无音高的图示仅定位原页'][tab]
+ p.textContent=arr.length+' 项　'+['选择章节跳到原页','点击作品查看原页，题名待核','点选即可在原页播放','无音高的图示仅定位原页','本页选听 · '+fmt(page)+' · 点选播放，原页再点停止'][tab]
  box.appendChild(p)
  for(const o of arr){
   const b=document.createElement('button'),v=document.createElement('small'),name=document.createElement('strong'),flag=document.createElement('em')
-  let idx=tracks.findIndex(t=>(o.code?t.code===o.code:t.id===(o.track||o.id))&&t.boxes.some(b=>b[0]===o.page))
+  let idx=tab===0?-1:tracks.findIndex(t=>(o.code?t.code===o.code:t.id===(o.track||o.id))&&t.boxes.some(b=>b[0]===o.page))
   if(idx<0&&o.id)idx=tracks.findIndex(t=>t.base===o.id&&t.boxes.some(b=>b[0]===o.page))
   name.textContent=(o.id?'例 '+o.id.replace(/-(exp|rev)$/,'')+'　':'')+(o.work||o.title||'')
-  v.textContent=fmt(o.page);flag.textContent=idx>=0?(tracks[idx].draft?statusOf(tracks[idx])+' ▶':'▶'):''
-  b.append(v,name,flag);b.onclick=()=>{panel.close();goto(o.page,idx>=0?idx:-1,idx>=0,o.y)}
+  b.dataset.page=o.page;b.dataset.code=tracks[idx]?.code||'';v.textContent=fmt(o.page);flag.textContent=idx>=0?(tracks[idx].draft?statusOf(tracks[idx])+' ▶':'▶'):''
+  b.append(v,name,flag);b.onclick=()=>{panel.close();if(tab===4){pick(idx,true);return}goto(o.page,idx>=0?idx:null,idx>=0,tab===0?0:o.y)}
   box.appendChild(b)
  }
 }
 function menu(i){tab=i;$('query').value='';populate();if(!panel.open)panel.showModal();panel.scrollTop=0}
 $('query').oninput=populate;$('close').onclick=()=>panel.close();$('toc').onclick=()=>menu(1);$('chapter').onclick=()=>menu(0)
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>menu(Number(b.dataset.tab)))
-$('hint').onclick=()=>menu(2)
+
 async function boot(){
  const key=token?await crypto.subtle.importKey('raw',from64(token),'AES-GCM',false,['decrypt']):await localKey().catch(()=>null)
  if(!key){$('status').textContent='首次使用请从原有私人入口打开。';return}
@@ -263,6 +279,9 @@ async function boot(){
  if(token)await localKey(key).then(()=>stored=true).catch(()=>{});else stored=true
  library=JSON.parse(new TextDecoder().decode(cat))
  allTracks=library.tracks
+ // The end of one line and start of the next belong to a single exercise.
+ const bounds={"20-282-s4":[[126,57.4,80.1,36.4,5.65],[126,5.9,86.0,30.35,5.65]],"27-396-s3":[[178,79.9,13.7,14.6,13.8],[178,8.0,29.9,31.15,12.6]],"45-668-s2":[[315,67.15,32.1,26.7,6.4],[315,8.25,39.55,26.85,6.0]],"47-714-s2":[[334,66.1,80.6,27.3,5.8],[334,7.0,86.5,24.3,4.7]],"41-617-2":[[289,46.6,60.75,27.8,12.9]]}
+ for(const t of allTracks)if(bounds[t.code]){t.boxes=bounds[t.code];t.rect=t.boxes[0].slice(1)}
  if(allTracks.length!==1897||new Set(allTracks.map(t=>t.code)).size!==1897)throw Error()
  const btn=$('saveAll'),badge=$('cached'),extra=allTracks.filter(t=>t.draft),manual=allTracks.filter(t=>!t.draft)
  library.tracks=manual
@@ -302,21 +321,23 @@ async function boot(){
    await navigator.serviceWorker.ready
    enable(manual,badge,'人工版');enable(extra,btn,'识谱稿')
    const prev=navigator.serviceWorker.controller
+   const update=()=>{if(navigator.onLine)reg.update().catch(()=>{})}
+   addEventListener('pageshow',e=>{if(e.persisted)update()})
+   document.addEventListener('visibilitychange',()=>{if(!document.hidden)update()})
    navigator.serviceWorker.addEventListener('controllerchange',()=>{if(prev){badge.disabled=false;badge.textContent='新版已就绪 · 刷新';badge.onclick=()=>location.reload()}})
   }).catch(()=>badge.textContent='在线阅读')
  }else badge.textContent='在线阅读'
  book=await pdfjs.getDocument({data:new Uint8Array(bytes),isEvalSupported:false,useWasm:false,disableFontFace:true}).promise
- chapters=library.chapters;list=library.list;tracks=library.tracks
- try{$('preview').checked=localStorage.getItem('cfx-review-display4')!=='off'}catch{}
- function apply(){tracks=$('preview').checked?allTracks:library.tracks}
- apply()
+ chapters=library.chapters;list=library.list;tracks=allTracks
+ try{$('preview').checked=localStorage.getItem('cfx-list-filter-r3')!=='off'}catch{}
  $('preview').onchange=()=>{
-  try{localStorage.setItem('cfx-review-display4',$('preview').checked?'on':'off')}catch{}
-  stop();apply();ix=-1;goto(page);populate()
+  try{localStorage.setItem('cfx-list-filter-r3',$('preview').checked?'on':'off')}catch{}
+  populate()
  }
  for(let i=1;i<=book.numPages;i++)$('folio').add(new Option(fmt(i),i))
  $('state').hidden=true;document.querySelectorAll('header,main,footer').forEach(el=>el.hidden=false)
  let n=69;try{n=Number(localStorage.getItem('harmony-folio'))||69}catch{}
+ if(!Number.isInteger(n)||n<1||n>book.numPages)n=69
  await goto(n,n===69?tracks.findIndex(t=>t.id==='11-147'):null)
  if(!stored)$('cached').textContent='下次请用私人入口'
 }
