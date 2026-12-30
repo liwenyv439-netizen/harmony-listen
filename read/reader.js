@@ -16,8 +16,9 @@ async function localKey(value){
  const req=value?store.put(value,'read'):store.get('read')
  tx.oncomplete=()=>{ok(req.result);db.close()};tx.onabort=()=>no(tx.error)})
 }
-async function load(name,key){
- const res=await fetch(name+'.bin')
+const address=(name,rev)=>name+'.bin'+(rev?'?v='+rev:'')
+async function load(name,key,rev){
+ const res=await fetch(address(name,rev))
  if(!res.ok)throw Error('download')
  const b=new Uint8Array(await res.arrayBuffer())
  return crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12),additionalData:new TextEncoder().encode(name)},key,b.subarray(12))
@@ -45,7 +46,7 @@ function show(){
  $('alt').textContent=item?.optional?(alternate?'听正体':'听括号音'):item?.groupTitle?(alternate?'听首列':'听整组'):alternate?'听降 E':'听还原 E'
  $('toggle').textContent=playing()?'Ⅱ 暂停':'▶ 播放'
  $('toggle').disabled=!item
- $('label').textContent=item?(item.draft?'机器未校 · ':'')+'例 '+item.id.replace(/-exp$/,'')+'　'+(alternate?(item.groupTitle||(item.optional?'括号音读法':'C 大调 · 还原 E')):item.title):'本页暂未配音 · 可从目录选择有声页'
+ $('label').textContent=item?(item.draft?statusOf(item)+' · ':'')+'例 '+item.id.replace(/-exp$/,'')+'　'+(alternate?(item.groupTitle||(item.optional?'括号音读法':'C 大调 · 还原 E')):item.title):'本页暂未配音 · 可从目录选择有声页'
  document.querySelectorAll('.zone').forEach(z=>z.classList.toggle('live',Number(z.dataset.i)===ix&&playing()))
 }
 function stop(){audio.pause();audio.currentTime=0;show()}
@@ -56,12 +57,22 @@ function play(){
  audio.play().catch(e=>{if(e.name!=='AbortError')$('label').textContent='当前浏览器未播放，请再点谱例'})
 }
 let access,allTracks,request=0
-const requests=new Map()
+const requests=new Map(),recent=new Set()
+function retain(t){
+ recent.delete(t);recent.add(t)
+ if(recent.size>24)for(const u of recent){
+  if(u===current()||u.page===page||u.src===audio.src)continue
+  recent.delete(u);URL.revokeObjectURL(u.src);delete u.src
+  if(recent.size<=20)break
+ }
+}
+const statusOf=t=>t?.draft?(t.level==='复读一致'?'复读一致':'待核'):''
+
 function prepare(t){
  const media=t?.draft||t?.piano
  if(!media||t.src)return Promise.resolve()
- if(!requests.has(media))requests.set(media,load(media,access).then(bytes=>{
-  t.src=URL.createObjectURL(new Blob([bytes],{type:'audio/mp4'}))
+ if(!requests.has(media))requests.set(media,load(media,access,t.rev).then(bytes=>{
+  t.src=URL.createObjectURL(new Blob([bytes],{type:'audio/mp4'}));retain(t)
  }).finally(()=>requests.delete(media)))
  return requests.get(media)
 }
@@ -71,7 +82,7 @@ function pick(i,run){
  if(t&&!t.src){
   audio.pause();audio.removeAttribute('src');audio.load();ix=i
   $('toggle').disabled=false
-  $('label').textContent=(t.draft?'正在读取机器试听 · ':'正在读取钢琴录音 · ')+t.id
+  $('label').textContent='正在读取 CFX · '+t.id
   prepare(t).then(()=>{if(job===request){ix=-1;pick(i,run)}}).catch(()=>{if(job===request)$('label').textContent='此段尚未缓存，请联网后再点'})
   return
  }
@@ -189,7 +200,7 @@ async function goto(n,i=null,start=false,focus=null){
  const place=ids.length?positionIcons(canvas,ids):null
  for(const [k,j] of ids.entries()){
   const t=tracks[j],b=document.createElement('button')
-  b.dataset.i=j;b.className=t.draft?'zone draft':'zone';prepare(t).catch(()=>{});b.setAttribute('aria-label','例 '+t.id+' '+t.title+'，播放或停止')
+  b.dataset.i=j;b.className=t.draft?'zone draft':'zone';prepare(t).catch(()=>{});b.setAttribute('aria-label',(t.draft?statusOf(t)+' · ':'')+'例 '+t.id+' '+t.title+'，播放或停止')
   b.innerHTML='<i><svg viewBox="0 0 12 12"><path d="M2 1L11 6L2 11Z"/></svg></i>'
   b.onclick=()=>pick(j,true)
   let [x,y,w,h]=t.rect
@@ -218,13 +229,14 @@ function populate(){
  let arr=tab===0?chapters.map(([page,title])=>({page,title})):tab===2?tracks:list.filter(x=>tab===3||x.work)
  if(query)arr=arr.filter(o=>[o.id,o.title,o.work,o.page-8].join(' ').toLowerCase().includes(query))
  const p=document.createElement('p')
- p.textContent=arr.length+' 项　'+['选择章节跳到原页','未配音的作品可定位原页，题名初识待核','点选即可在原页播放','未配音例号只定位原页'][tab]
+ p.textContent=arr.length+' 项　'+['选择章节跳到原页','点击作品查看原页，题名待核','点选即可在原页播放','无音高的图示仅定位原页'][tab]
  box.appendChild(p)
  for(const o of arr){
   const b=document.createElement('button'),v=document.createElement('small'),name=document.createElement('strong'),flag=document.createElement('em')
-  const idx=tracks.findIndex(t=>t.id===(o.track||o.id))
+  let idx=tracks.findIndex(t=>t.id===(o.track||o.id)&&t.page===o.page)
+  if(idx<0&&o.id)idx=tracks.findIndex(t=>t.base===o.id&&t.page===o.page)
   name.textContent=(o.id?'例 '+o.id.replace(/-exp$/,'')+'　':'')+(o.work||o.title||'')
-  v.textContent=fmt(o.page);flag.textContent=idx>=0?(tracks[idx].draft?'待校 ▶':'▶'):''
+  v.textContent=fmt(o.page);flag.textContent=idx>=0?(tracks[idx].draft?statusOf(tracks[idx])+' ▶':'▶'):''
   b.append(v,name,flag);b.onclick=()=>{panel.close();goto(o.page,idx>=0?idx:-1,idx>=0,o.y)}
   box.appendChild(b)
  }
@@ -234,9 +246,11 @@ $('query').oninput=populate;$('close').onclick=()=>panel.close();$('toc').onclic
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>menu(Number(b.dataset.tab)))
 $('hint').onclick=()=>menu(2)
 async function boot(){
+ let readyMain=false,readyExtra=false
+ const savedLabel=()=>readyMain?(readyExtra?'全书已缓存':'人工版已缓存'):'缓存准备中'
  const offline=async()=>{
   const badge=$('cached')
-  if(!stored){badge.textContent='下次请重新扫码';return}
+  if(!stored){badge.textContent='下次请用私人入口';return}
   if(!('serviceWorker' in navigator)){badge.textContent='在线阅读';return}
   try{
    const prev=navigator.serviceWorker.controller
@@ -281,58 +295,72 @@ async function boot(){
    }
    await Promise.all([check(),check(),check()])
    if(!changed()){
-    badge.textContent=failed?'缓存未齐 · 点击重试':'原书与 CFX 已缓存'
+    readyMain=!failed;badge.textContent=failed?'缓存未齐 · 点击重试':savedLabel()
     if(failed){badge.disabled=false;badge.onclick=()=>location.reload()}
    }
   }catch{if(badge.disabled)badge.textContent='在线阅读'}
  }
  const key=token?await crypto.subtle.importKey('raw',from64(token),'AES-GCM',false,['decrypt']):await localKey().catch(()=>null)
- if(!key){$('status').textContent='请用私人二维码在此设备上首次打开原书。';return}
+ if(!key){$('status').textContent='首次使用请点私人入口 PDF 内的「打开原书」，也可用相机扫私人二维码。';return}
  $('status').textContent='正在载入原书和钢琴录音，首次请保持联网。'
- const [bytes,cat]=await Promise.all([load('book',key),load('library',key)])
+ const [bytes,cat,more]=await Promise.all([load('book',key),load('library',key),load('drafts',key)])
  if(token)await localKey(key).then(()=>stored=true).catch(()=>{});else stored=true
  library=JSON.parse(new TextDecoder().decode(cat))
  access=key
- offline()
- let additional=[]
- try{additional=JSON.parse(new TextDecoder().decode(await load('drafts',key)))}catch{}
+ const additional=JSON.parse(new TextDecoder().decode(more))
+ if(additional.some(t=>!t.rev))throw Error('版本未同步')
+ const btn=$('saveAll')
  $('draftNote').hidden=!additional.length
- $('saveAll').textContent='缓存 '+additional.length+' 段初识音频 · 约 '+Math.ceil(additional.reduce((n,x)=>n+x.size,0)/1e6)+' MB'
- $('saveAll').onclick=async()=>{
-  const btn=$('saveAll');btn.disabled=true;let count=0,failed=0
+ btn.textContent='缓存其余 '+additional.length+' 段 CFX · 约 '+Math.ceil(additional.reduce((n,x)=>n+x.size,0)/1e6)+' MB'
+ const pathFor=x=>new URL(address(x.draft,x.rev),location.href)
+ const extraCache='harmony-cfx-review-v4'
+ const done=()=>{readyExtra=true;btn.textContent='自动转谱录音已缓存';if(readyMain&&$('cached').disabled)$('cached').textContent=savedLabel()}
+ offline()
+ if(window.caches)caches.open(extraCache).then(c=>c.keys()).then(keys=>{
+  const urls=new Set(keys.map(x=>x.url))
+  if(additional.every(x=>urls.has(pathFor(x).href)))done()
+ }).catch(()=>{})
+ btn.onclick=async()=>{
+  btn.disabled=true;let count=0,failed=0
   try{
-   const cache=await caches.open('harmony-omr-preview-v1')
-   for(const x of additional){
-    try{
-     const path=new URL(x.draft+'.bin',location.href)
-     if(!await cache.match(path)){
-      const r=await fetch(path)
+   const cache=await caches.open(extraCache),queue=additional.slice()
+   const worker=async()=>{
+    while(queue.length){
+     const x=queue.shift()
+     try{
+      const path=pathFor(x)
+      const r=await cache.match(path)||await fetch(path)
       if(!r.ok)throw Error()
-      await cache.put(path,r)
-     }
-    }catch{failed++}
-    btn.textContent='已检查 '+(++count)+' / '+additional.length
+      const data=new Uint8Array(await r.clone().arrayBuffer())
+      if(data.length!==x.size+28)throw Error()
+      await crypto.subtle.decrypt({name:'AES-GCM',iv:data.slice(0,12),additionalData:new TextEncoder().encode(x.draft)},access,data.subarray(12))
+      if(!await cache.match(path))await cache.put(path,r)
+      if(!await cache.match(path))throw Error()
+     }catch{failed++}
+     btn.textContent='已核验 '+(++count)+' / '+additional.length
+    }
    }
-   btn.textContent=failed?'未缓存 '+failed+' 段，点击重试':'初识音频已缓存'
+   await Promise.all(Array.from({length:4},worker))
+   if(failed)btn.textContent='未缓存 '+failed+' 段，点击重试'
+   else done()
   }catch{btn.textContent='缓存不可用'}
   btn.disabled=false
  }
- 
  book=await pdfjs.getDocument({data:new Uint8Array(bytes),isEvalSupported:false,useWasm:false,disableFontFace:true}).promise
  chapters=library.chapters;list=library.list;tracks=library.tracks
  tracks.forEach(t=>{for(const x of t.tones||[]){x.src=URL.createObjectURL(new Blob([from64(x.sound)],{type:'audio/mp4'}));delete x.sound}if(t.sound)t.src=URL.createObjectURL(new Blob([from64(t.sound)],{type:'audio/mp4'}));delete t.sound;if(t.alternate){t.alt=URL.createObjectURL(new Blob([from64(t.alternate)],{type:'audio/mp4'}));delete t.alternate}})
  allTracks=tracks.concat(additional).sort((a,b)=>a.page-b.page||a.rect[1]-b.rect[1])
- try{$('preview').checked=localStorage.getItem('show-drafts')==='on'}catch{}
+ try{$('preview').checked=localStorage.getItem('cfx-review-display4')!=='off'}catch{}
  function apply(){tracks=$('preview').checked?allTracks:library.tracks}
  apply()
  $('preview').onchange=()=>{
-  try{localStorage.setItem('show-drafts',$('preview').checked?'on':'off')}catch{}
+  try{localStorage.setItem('cfx-review-display4',$('preview').checked?'on':'off')}catch{}
   stop();apply();ix=-1;goto(page);populate()
  }
  for(let i=1;i<=book.numPages;i++)$('folio').add(new Option(fmt(i),i))
  $('state').hidden=true;document.querySelectorAll('header,main,footer').forEach(el=>el.hidden=false)
  let n=69;try{n=Number(localStorage.getItem('harmony-folio'))||69}catch{}
  await goto(n,n===69?tracks.findIndex(t=>t.id==='11-147'):null)
- if(!stored)$('cached').textContent='下次请重新扫码'
+ if(!stored)$('cached').textContent='下次请用私人入口'
 }
-boot().catch(e=>{$('state').hidden=false;$('status').textContent=e.name==='OperationError'?'无法解密，请使用完整的私人二维码。':'未能打开原书，请联网后用原二维码重试。'})
+boot().catch(e=>{$('state').hidden=false;$('status').textContent=e.name==='OperationError'?'无法解密，请从私人入口 PDF 重新打开。':'未能打开原书，请联网后用私人入口重试。'})

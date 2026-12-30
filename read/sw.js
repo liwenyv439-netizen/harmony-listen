@@ -1,4 +1,4 @@
-const name='harmony-book-56aef9c2a85d0e1c'
+const name='harmony-book-56dc63671d81115f'
 const files=['./','./reader.js','./pdf.min.mjs','./pdf.worker.min.mjs','./book.bin','./drafts.bin','./library.bin','./app.webmanifest','./icon.png']
 self.oninstall=e=>e.waitUntil((async()=>{
  const dst=await caches.open(name)
@@ -19,7 +19,7 @@ self.onfetch=e=>{
  e.respondWith((async()=>{
  const official=e.request.url.startsWith(self.registration.scope+'piano/')
  if(official||e.request.url.startsWith(self.registration.scope+'draft/')){
-   const extras=await caches.open(official?'harmony-piano-v1':'harmony-omr-preview-v1')
+   const extras=await caches.open(official?'harmony-piano-v1':'harmony-cfx-review-v4')
    const hit=await extras.match(e.request)
    if(hit)return hit
    const r=await fetch(e.request)
