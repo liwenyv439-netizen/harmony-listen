@@ -1,5 +1,5 @@
-const name='harmony-book-b5a8d34c6d151ac2'
-const files=['./','./reader.js','./pdf.min.mjs','./pdf.worker.min.mjs','./book.bin','./drafts.bin','./library.bin','./app.webmanifest','./icon.png']
+const name='harmony-book-f24f8109c36ceb5e'
+const files=['./','./reader-cfx1.js','./pdf.min.mjs','./pdf.worker.min.mjs','./book.bin','./catalog-cfx1.bin','./app.webmanifest','./icon.png']
 self.oninstall=e=>e.waitUntil((async()=>{
  const dst=await caches.open(name)
  for(const file of files){
@@ -15,18 +15,7 @@ self.onactivate=e=>e.waitUntil((async()=>{
  await self.clients.claim()
 })())
 self.onfetch=e=>{
- if(e.request.method!=='GET'||!e.request.url.startsWith(self.registration.scope))return
- e.respondWith((async()=>{
- const official=e.request.url.startsWith(self.registration.scope+'piano/')
- if(official||e.request.url.startsWith(self.registration.scope+'draft/')){
-   const extras=await caches.open(official?'harmony-piano-v1':'harmony-cfx-review-v4')
-   const hit=await extras.match(e.request)
-   if(hit)return hit
-   const r=await fetch(e.request)
-   if(r.ok)await extras.put(e.request,r.clone()).catch(()=>{})
-   return r
-  }
-  const cache=await caches.open(name)
- return (await cache.match(e.request.mode==='navigate'?'./':e.request))||fetch(e.request)
- })())
+ const u=new URL(e.request.url)
+ if(e.request.method!=='GET'||!u.href.startsWith(self.registration.scope))return
+ e.respondWith(caches.open(name).then(c=>c.match(e.request.mode==='navigate'?'./':e.request)).then(r=>r||fetch(e.request)))
 }
