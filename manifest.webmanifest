@@ -1,0 +1,1 @@
+{"name": "和声随听", "short_name": "和声随听", "start_url": "./", "display": "standalone", "background_color": "#f8f6ef", "theme_color": "#354e67", "icons": [{"src": "./icon.png", "sizes": "512x512", "type": "image/png"}]}
