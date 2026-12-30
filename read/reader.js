@@ -29,6 +29,17 @@ const current=()=>tracks[ix]
 const playing=()=>!audio.paused&&!audio.ended
 function show(){
  const item=current()
+ const tones=$('tones')
+ tones.hidden=!item?.tones
+ if(item?.tones){
+  if(tones.dataset.group!==item.id){
+   tones.dataset.group=item.id
+   tones.replaceChildren(new Option('整组 / 分听',''))
+   item.tones.forEach((tone,n)=>tones.add(new Option((n+1)+' · '+tone.label,String(n))))
+  }
+  const index=item.tones.findIndex(x=>x.src===audio.src)
+  tones.value=index<0?'':String(index)
+ }
  $('alt').hidden=!item?.alt
  const alternate=item?.alt&&audio.src===item.alt
  $('alt').textContent=item?.optional?(alternate?'听正体':'听括号音'):item?.groupTitle?(alternate?'听首列':'听整组'):alternate?'听降 E':'听还原 E'
@@ -65,7 +76,7 @@ function pick(i,run){
   return
  }
  if(ix===i&&playing()){stop();return}
- if(ix!==i||t?.alt&&audio.src===t.alt){
+ if(ix!==i||t?.alt&&audio.src===t.alt||t?.tones&&audio.src!==t.src){
   audio.pause();ix=i
   if(current()){audio.src=current().src;audio.load()}else{audio.removeAttribute('src');audio.load()}
  }
@@ -80,6 +91,11 @@ function update(){
 audio.onloadedmetadata=audio.ontimeupdate=update
 audio.onplay=audio.onpause=show
 audio.onended=()=>{if(mode===1)play();else if(mode===2&&ix+1<tracks.length)move(1);else stop()}
+$('tones').onchange=()=>{
+ const t=current(),v=$('tones').value
+ if(!t?.tones||!t.src)return
+ audio.pause();audio.src=v===''?t.src:t.tones[Number(v)].src;audio.load();play();show()
+}
 $('alt').onclick=()=>{const t=current();if(!t?.alt)return;audio.pause();audio.src=audio.src===t.alt?t.src:t.alt;audio.load();play();show()}
 $('toggle').onclick=()=>playing()?audio.pause():play()
 $('mode').onclick=()=>{$('mode').textContent=['单次','循环','连播'][mode=(mode+1)%3]}
@@ -304,7 +320,7 @@ async function boot(){
  
  book=await pdfjs.getDocument({data:new Uint8Array(bytes),isEvalSupported:false,useWasm:false,disableFontFace:true}).promise
  chapters=library.chapters;list=library.list;tracks=library.tracks
- tracks.forEach(t=>{if(t.sound)t.src=URL.createObjectURL(new Blob([from64(t.sound)],{type:'audio/mp4'}));delete t.sound;if(t.alternate){t.alt=URL.createObjectURL(new Blob([from64(t.alternate)],{type:'audio/mp4'}));delete t.alternate}})
+ tracks.forEach(t=>{for(const x of t.tones||[]){x.src=URL.createObjectURL(new Blob([from64(x.sound)],{type:'audio/mp4'}));delete x.sound}if(t.sound)t.src=URL.createObjectURL(new Blob([from64(t.sound)],{type:'audio/mp4'}));delete t.sound;if(t.alternate){t.alt=URL.createObjectURL(new Blob([from64(t.alternate)],{type:'audio/mp4'}));delete t.alternate}})
  allTracks=tracks.concat(additional).sort((a,b)=>a.page-b.page||a.rect[1]-b.rect[1])
  try{$('preview').checked=localStorage.getItem('show-drafts')==='on'}catch{}
  function apply(){tracks=$('preview').checked?allTracks:library.tracks}
