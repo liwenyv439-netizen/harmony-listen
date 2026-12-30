@@ -1,4 +1,4 @@
-const prefix='listen-'+self.registration.scope+'-',name=prefix+'5d7c5f0a197c'
+const prefix='listen-'+self.registration.scope+'-',name=prefix+'1274490c58f3'
 self.oninstall=e=>e.waitUntil(caches.open(name).then(c=>c.addAll(['./','./icon.png','./manifest.webmanifest'])).then(()=>self.skipWaiting()))
 self.onactivate=e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith(prefix)&&k!==name).map(k=>caches.delete(k)))).then(()=>clients.claim()))
 self.onfetch=e=>{
