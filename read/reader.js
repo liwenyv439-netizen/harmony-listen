@@ -29,9 +29,12 @@ const current=()=>tracks[ix]
 const playing=()=>!audio.paused&&!audio.ended
 function show(){
  const item=current()
+ $('alt').hidden=!item?.alt
+ const alternate=item?.alt&&audio.src===item.alt
+ $('alt').textContent=alternate?'听降 E':'听还原 E'
  $('toggle').textContent=playing()?'Ⅱ 暂停':'▶ 播放'
  $('toggle').disabled=!item
- $('label').textContent=item?'例 '+item.id+'　'+item.title:'本页暂未配音 · 可从目录选择有声页'
+ $('label').textContent=item?(item.draft?'机器未校 · ':'')+'例 '+item.id+'　'+(alternate?'C 大调 · 还原 E':item.title):'本页暂未配音 · 可从目录选择有声页'
  document.querySelectorAll('.zone').forEach(z=>z.classList.toggle('live',Number(z.dataset.i)===ix&&playing()))
 }
 function stop(){audio.pause();audio.currentTime=0;show()}
@@ -40,9 +43,27 @@ function play(){
  audio.playbackRate=Number($('speed').value)
  audio.play().catch(e=>{if(e.name!=='AbortError')$('label').textContent='当前浏览器未播放，请再点谱例'})
 }
+let access,allTracks,request=0
+const requests=new Map()
+function prepare(t){
+ if(!t?.draft||t.src)return Promise.resolve()
+ if(!requests.has(t.draft))requests.set(t.draft,load(t.draft,access).then(bytes=>{
+  t.src=URL.createObjectURL(new Blob([bytes],{type:'audio/mp4'}))
+ }).finally(()=>requests.delete(t.draft)))
+ return requests.get(t.draft)
+}
 function pick(i,run){
+ const job=++request
+ const t=tracks[i]
+ if(t?.draft&&!t.src){
+  audio.pause();audio.removeAttribute('src');audio.load();ix=-1
+  $('toggle').disabled=true
+  $('label').textContent='正在读取机器试听 · '+t.id
+  prepare(t).then(()=>{if(job===request)pick(i,run)}).catch(()=>{if(job===request)$('label').textContent='此段尚未缓存，请联网后再点'})
+  return
+ }
  if(ix===i&&playing()){stop();return}
- if(ix!==i){
+ if(ix!==i||t?.alt&&audio.src===t.alt){
   audio.pause();ix=i
   if(current()){audio.src=current().src;audio.load()}else{audio.removeAttribute('src');audio.load()}
  }
@@ -57,6 +78,7 @@ function update(){
 audio.onloadedmetadata=audio.ontimeupdate=update
 audio.onplay=audio.onpause=show
 audio.onended=()=>{if(mode===1)play();else if(mode===2&&ix+1<tracks.length)move(1);else stop()}
+$('alt').onclick=()=>{const t=current();if(!t?.alt)return;audio.pause();audio.src=audio.src===t.alt?t.src:t.alt;audio.load();play();show()}
 $('toggle').onclick=()=>playing()?audio.pause():play()
 $('mode').onclick=()=>{$('mode').textContent=['单次','循环','连播'][mode=(mode+1)%3]}
 $('speed').onchange=()=>audio.playbackRate=Number($('speed').value)
@@ -89,6 +111,7 @@ async function goto(n,i=null,start=false,focus=null){
  document.body.style.setProperty('--ink',colors[(Math.max(0,chapters.indexOf(c)-6))%colors.length])
  $('location').textContent='PDF '+n+' / '+book.numPages
  const ids=tracks.map((t,i)=>t.page===n?i:-1).filter(i=>i!==-1)
+ $('hint').hidden=$('preview').checked||!allTracks.some(t=>t.page===n&&t.draft)
  $('zones').replaceChildren()
  pick(i??ids[0]??-1,start)
  const sheet=await book.getPage(n)
@@ -107,12 +130,12 @@ async function goto(n,i=null,start=false,focus=null){
  $('pdf').replaceWith(bitmap)
  for(const j of ids){
   const t=tracks[j],b=document.createElement('button')
-  b.dataset.i=j;b.className='zone';b.setAttribute('aria-label','例 '+t.id+' '+t.title+'，播放或停止')
+  b.dataset.i=j;b.className=t.draft?'zone draft':'zone';if(t.draft)prepare(t).catch(()=>{});b.setAttribute('aria-label','例 '+t.id+' '+t.title+'，播放或停止')
   b.innerHTML='<i><svg viewBox="0 0 12 12"><path d="M2 1L11 6L2 11Z"/></svg></i>'
   b.onclick=()=>pick(j,true)
   let [x,y,w,h]=t.rect
   b.style.cssText='left:'+x+'%;top:'+y+'%;width:'+w+'%;height:'+h+'%'
-  if(x*main.clientWidth/100<20)b.querySelector('i').style.cssText='left:auto;right:0;top:0;transform:translateY(-105%)'
+  if(x*main.clientWidth/100<20||ids.some(k=>k!==j&&tracks[k].rect[0]<x&&tracks[k].rect[0]+tracks[k].rect[2]>x-6&&Math.abs(tracks[k].rect[1]-y)<4))b.querySelector('i').style.cssText='left:auto;right:0;top:0;transform:translateY(-105%)'
   $('zones').appendChild(b)
  }
  show()
@@ -134,7 +157,7 @@ function populate(){
   const b=document.createElement('button'),v=document.createElement('small'),name=document.createElement('strong'),flag=document.createElement('em')
   const idx=tracks.findIndex(t=>t.id===(o.track||o.id))
   name.textContent=(o.id?'例 '+o.id+'　':'')+(o.work||o.title||'')
-  v.textContent=fmt(o.page);flag.textContent=idx>=0?'▶':''
+  v.textContent=fmt(o.page);flag.textContent=idx>=0?(tracks[idx].draft?'待校 ▶':'▶'):''
   b.append(v,name,flag);b.onclick=()=>{panel.close();goto(o.page,idx>=0?idx:-1,idx>=0,o.y)}
   box.appendChild(b)
  }
@@ -142,21 +165,75 @@ function populate(){
 function menu(i){tab=i;$('query').value='';populate();if(!panel.open)panel.showModal();panel.scrollTop=0}
 $('query').oninput=populate;$('close').onclick=()=>panel.close();$('toc').onclick=()=>menu(1);$('chapter').onclick=()=>menu(0)
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>menu(Number(b.dataset.tab)))
+$('hint').onclick=()=>menu(2)
 async function boot(){
- if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js',{scope:'./'}).then(()=>navigator.serviceWorker.ready).then(async reg=>{
-  if(!reg.scope.endsWith('/read/'))return
-  const cached=await caches.match(new URL('./book.bin',location.href))
-  $('cached').textContent=cached?'已缓存原书':'缓存中'
- }).catch(()=>$('cached').textContent='在线阅读')
+ const offline=async()=>{
+  const badge=$('cached')
+  if(!stored){badge.textContent='下次请重新扫码';return}
+  if(!('serviceWorker' in navigator)){badge.textContent='在线阅读';return}
+  try{
+   const prev=navigator.serviceWorker.controller
+   const reg=await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'})
+   function changed(){
+    if(prev&&navigator.serviceWorker.controller!==prev){
+     badge.disabled=false;badge.textContent='新版已就绪 · 刷新';badge.onclick=()=>location.reload();return true
+    }
+   }
+   navigator.serviceWorker.addEventListener('controllerchange',changed)
+   await navigator.serviceWorker.ready
+   if(!reg.scope.endsWith('/read/'))throw Error()
+   const versions=await caches.keys()
+   const version=versions.reverse().find(x=>x.startsWith('harmony-book-'))
+   if(!version)throw Error()
+   const cache=await caches.open(version)
+   const saved=await cache.keys()
+   const ok=['./','reader.js','pdf.min.mjs','pdf.worker.min.mjs','book.bin','library.bin','drafts.bin','icon.png','app.webmanifest'].every(x=>saved.some(req=>req.url===new URL(x,reg.scope).href))
+   if(!changed())badge.textContent=ok?'原书与 CFX 已缓存':'缓存尚未完成'
+  }catch{if(badge.disabled)badge.textContent='在线阅读'}
+ }
  const key=token?await crypto.subtle.importKey('raw',from64(token),'AES-GCM',false,['decrypt']):await localKey().catch(()=>null)
  if(!key){$('status').textContent='请用私人二维码在此设备上首次打开原书。';return}
  $('status').textContent='正在载入原书和钢琴录音，首次请保持联网。'
  const [bytes,cat]=await Promise.all([load('book',key),load('library',key)])
  if(token)await localKey(key).then(()=>stored=true).catch(()=>{});else stored=true
+ offline()
  library=JSON.parse(new TextDecoder().decode(cat))
+ access=key
+ let additional=[]
+ try{additional=JSON.parse(new TextDecoder().decode(await load('drafts',key)))}catch{}
+ $('draftNote').hidden=!additional.length
+ $('saveAll').textContent='缓存 '+additional.length+' 段初识音频 · 约 '+Math.ceil(additional.reduce((n,x)=>n+x.size,0)/1e6)+' MB'
+ $('saveAll').onclick=async()=>{
+  const btn=$('saveAll');btn.disabled=true;let count=0,failed=0
+  try{
+   const cache=await caches.open('harmony-omr-preview-v1')
+   for(const x of additional){
+    try{
+     const path=new URL(x.draft+'.bin',location.href)
+     if(!await cache.match(path)){
+      const r=await fetch(path)
+      if(!r.ok)throw Error()
+      await cache.put(path,r)
+     }
+    }catch{failed++}
+    btn.textContent='已检查 '+(++count)+' / '+additional.length
+   }
+   btn.textContent=failed?'未缓存 '+failed+' 段，点击重试':'初识音频已缓存'
+  }catch{btn.textContent='缓存不可用'}
+  btn.disabled=false
+ }
+ 
  book=await pdfjs.getDocument({data:new Uint8Array(bytes),isEvalSupported:false,useWasm:false,disableFontFace:true}).promise
  chapters=library.chapters;list=library.list;tracks=library.tracks
- tracks.forEach(t=>{t.src=URL.createObjectURL(new Blob([from64(t.sound)],{type:'audio/mp4'}));delete t.sound})
+ tracks.forEach(t=>{t.src=URL.createObjectURL(new Blob([from64(t.sound)],{type:'audio/mp4'}));delete t.sound;if(t.alternate){t.alt=URL.createObjectURL(new Blob([from64(t.alternate)],{type:'audio/mp4'}));delete t.alternate}})
+ allTracks=tracks.concat(additional).sort((a,b)=>a.page-b.page||a.rect[1]-b.rect[1])
+ try{$('preview').checked=localStorage.getItem('show-drafts')==='on'}catch{}
+ function apply(){tracks=$('preview').checked?allTracks:library.tracks}
+ apply()
+ $('preview').onchange=()=>{
+  try{localStorage.setItem('show-drafts',$('preview').checked?'on':'off')}catch{}
+  stop();apply();ix=-1;goto(page);populate()
+ }
  for(let i=1;i<=book.numPages;i++)$('folio').add(new Option(fmt(i),i))
  $('state').hidden=true;document.querySelectorAll('header,main,footer').forEach(el=>el.hidden=false)
  let n=69;try{n=Number(localStorage.getItem('harmony-folio'))||69}catch{}

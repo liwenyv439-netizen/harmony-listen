@@ -1,5 +1,5 @@
-const name='harmony-book-8aa0fbcf04485853'
-const files=['./','./reader.js','./pdf.min.mjs','./pdf.worker.min.mjs','./book.bin','./library.bin','./app.webmanifest','./icon.png']
+const name='harmony-book-1ef8a3da1cb091f8'
+const files=['./','./reader.js','./pdf.min.mjs','./pdf.worker.min.mjs','./book.bin','./drafts.bin','./library.bin','./app.webmanifest','./icon.png']
 self.oninstall=e=>e.waitUntil((async()=>{
  const dst=await caches.open(name)
  for(const file of files){
@@ -17,7 +17,15 @@ self.onactivate=e=>e.waitUntil((async()=>{
 self.onfetch=e=>{
  if(e.request.method!=='GET'||!e.request.url.startsWith(self.registration.scope))return
  e.respondWith((async()=>{
- const cache=await caches.open(name)
+ if(e.request.url.startsWith(self.registration.scope+'draft/')){
+   const extras=await caches.open('harmony-omr-preview-v1')
+   const hit=await extras.match(e.request)
+   if(hit)return hit
+   const r=await fetch(e.request)
+   if(r.ok)await extras.put(e.request,r.clone()).catch(()=>{})
+   return r
+  }
+  const cache=await caches.open(name)
  return (await cache.match(e.request.mode==='navigate'?'./':e.request))||fetch(e.request)
  })())
 }
